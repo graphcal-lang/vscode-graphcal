@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Run pre-commit hooks
-        uses: j178/prek-action@v3.1.0
+        uses: j178/prek-action@v3.1.1
         with:
           # Follow the prek version bundled with the action (updated by Renovate).
           prek-version: latest-known
