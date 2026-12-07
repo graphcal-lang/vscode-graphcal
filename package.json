@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "@types/vscode": "1.140.0",
+    "@types/vscode": "1.146.0",
     "@vscode/vsce": "4.1.1",
     "vite": "catalog:",
     "vite-plus": "catalog:",
@@ -128,7 +128,7 @@
   ],
   "icon": "icons/extension.png",
   "engines": {
-    "vscode": "^1.140.0"
+    "vscode": "^1.148.0"
   },
   "packageManager": "pnpm@12.24.0"
 }
