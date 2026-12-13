@@ -32,7 +32,7 @@
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vscode-oniguruma": "2.0.1",
-    "vscode-textmate": "9.3.2"
+    "vscode-textmate": "9.4.1"
   },
   "contributes": {
     "languages": [
@@ -130,5 +130,5 @@
   "engines": {
     "vscode": "^1.148.0"
   },
-  "packageManager": "pnpm@12.24.0"
+  "packageManager": "pnpm@12.27.0"
 }
