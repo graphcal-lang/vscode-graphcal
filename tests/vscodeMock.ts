@@ -7,6 +7,7 @@ export const state = {
   files: new Map<string, string>(),
   folders: [] as string[],
   clipboard: "",
+  defaultEol: "\n",
   active: undefined as unknown,
   visible: [] as unknown[],
   /** The columns passed to the panel's `reveal`, in order. */
@@ -23,6 +24,7 @@ export function reset(): void {
   state.files.clear();
   state.folders = [];
   state.clipboard = "";
+  state.defaultEol = "\n";
   state.active = undefined;
   state.visible = [];
   state.reveals = [];
@@ -90,16 +92,21 @@ function offsetAt(text: string, position: Position): number {
   return lines.reduce((n, line) => n + line.length + 1, 0) + position.character;
 }
 
+const EndOfLine = { LF: 1, CRLF: 2 };
+
 function document(uri: Uri) {
   const text = state.files.get(uri.path);
   if (text === undefined) throw new Error(`no file ${uri.path}`);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
+  const crlf = lines.length === 1 ? state.defaultEol === "\r\n" : text.includes("\r\n");
   return {
     uri,
     languageId: "graphcal",
+    eol: crlf ? EndOfLine.CRLF : EndOfLine.LF,
     lineCount: lines.length,
     getText: () => text,
     lineAt: (line: number) => ({
+      text: lines[line],
       range: { end: new Position(line, lines[line]?.length ?? 0) },
     }),
     positionAt(offset: number): Position {
@@ -110,6 +117,7 @@ function document(uri: Uri) {
 }
 
 export const vscode = {
+  EndOfLine,
   Uri,
   Position,
   Range,
@@ -134,7 +142,13 @@ export const vscode = {
       return document(uri);
     },
     applyEdit: async (edit: WorkspaceEdit) => {
-      for (const { uri, range, text } of edit.entries) {
+      // All ranges refer to the original document.
+      const entries = [...edit.entries].sort(
+        (a, b) =>
+          b.range.start.line - a.range.start.line ||
+          b.range.start.character - a.range.start.character,
+      );
+      for (const { uri, range, text } of entries) {
         const before = state.files.get(uri.path) ?? "";
         const start = offsetAt(before, range.start);
         const end = offsetAt(before, range.end);
