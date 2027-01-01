@@ -1,3 +1,4 @@
+import { patchCases, stalePatch } from "./patchCases";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { reset, state } from "./vscodeMock";
 
@@ -92,4 +93,22 @@ test.each(["\n", "\r\n"])("ignores an empty hunk at EOF with document EOL %j", a
   state.clipboard = "--- a/main.gcl\n+++ b/main.gcl\n@@ -1,0 +1,0 @@\n";
   await applyChangesFromClipboard();
   expect(state.files.get(path)).toBe("a");
+});
+
+test.each(patchCases)("$name", async ({ source, diff, expected, eol }) => {
+  state.folders = ["/work"];
+  state.defaultEol = eol;
+  state.files.set("/work/f", source);
+  state.clipboard = diff;
+  await applyChangesFromClipboard();
+  expect(state.files.get("/work/f")).toBe(expected);
+});
+
+test.each(["a\n", "a\nc"])("leaves a stale EOF match in %j untouched", async (source) => {
+  state.folders = ["/work"];
+  state.files.set("/work/f", source);
+  state.clipboard = stalePatch;
+  await applyChangesFromClipboard();
+  expect(state.files.get("/work/f")).toBe(source);
+  expect(state.posted).toMatchObject([{ message: expect.stringContaining("1 not found") }]);
 });

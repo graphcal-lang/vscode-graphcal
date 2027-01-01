@@ -9,16 +9,20 @@ export interface Hunk {
   oldLines: string[];
   /** The new side: context and added lines. */
   newLines: string[];
-  /** Git marks the last removed line as having no newline of its own. */
-  deletesUnterminatedLine?: boolean;
+  /** A marker on a context line applies to both sides. */
+  oldNoNewline?: boolean;
+  newNoNewline?: boolean;
 }
 
 export interface FilePatch {
   /** The path after `b/`. */
   path: string;
   hunks: Hunk[];
+  /** A Git index header distinguishes a full diff from a bare clipboard patch. */
+  gitIndex?: boolean;
 }
 
+const NO_NEWLINE = "\\ No newline at end of file";
 const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 /** The files of a patch, or why the text is not a patch that can be applied as it is. */
@@ -41,11 +45,14 @@ export function parsePatch(text: string): ParsedPatch {
   let headLine = 0;
   /** How many old and new lines the open hunk still needs. */
   let missing = { old: 0, new: 0 };
-  for (const [index, line] of lines.entries()) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line === NO_NEWLINE) {
+      return { ok: false, error: "unexpected newline marker at line " + (index + 1) };
+    }
     if (hunk !== null) {
       // Inside a hunk its header's counts decide what a line is: removing a
       // line `-- x` reads `--- x`, which is not the next file's header.
-      if (line.startsWith("\\")) continue; // "\ No newline at end of file"
       const mark = line === "" ? " " : line[0];
       const body = line.slice(1);
       if (mark === " " && missing.old > 0 && missing.new > 0) {
@@ -64,12 +71,15 @@ export function parsePatch(text: string): ParsedPatch {
           error: `line ${index + 1} does not fit the hunk that line ${headLine} announces`,
         };
       }
-      if (missing.old === 0 && missing.new === 0) {
-        if (hunk.newLines.length === 0 && lines[index + 1] === "\\ No newline at end of file") {
-          hunk.deletesUnterminatedLine = true;
+      if (lines[index + 1] === NO_NEWLINE) {
+        index += 1;
+        if ((mark !== "+" && missing.old) || (mark !== "-" && missing.new)) {
+          return { ok: false, error: "premature newline marker at line " + (index + 1) };
         }
-        hunk = null;
+        if (mark !== "+") hunk.oldNoNewline = true;
+        if (mark !== "-") hunk.newNoNewline = true;
       }
+      if (missing.old === 0 && missing.new === 0) hunk = null;
       continue;
     }
     if (line.startsWith("diff --git ")) {
@@ -78,6 +88,9 @@ export function parsePatch(text: string): ParsedPatch {
     }
     if (line.startsWith("--- ")) {
       current = { path: "", hunks: [] };
+      if (/^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?$/.test(lines[index - 1])) {
+        current.gitIndex = true;
+      }
       files.push(current);
       continue;
     }
@@ -91,10 +104,15 @@ export function parsePatch(text: string): ParsedPatch {
       if (current === null || current.path === "") {
         return { ok: false, error: `the hunk at line ${index + 1} has no file header before it` };
       }
-      hunk = { oldStart: Number(at[1]), oldLines: [], newLines: [] };
-      current.hunks.push(hunk);
       headLine = index + 1;
       missing = { old: Number(at[2] ?? "1"), new: Number(at[4] ?? "1") };
+      const previous = current.hunks[current.hunks.length - 1];
+      if (previous?.oldNoNewline || previous?.newNoNewline) {
+        if (missing.old === 0 && missing.new === 0) continue;
+        return { ok: false, error: "hunk after end of file at line " + headLine };
+      }
+      hunk = { oldStart: Number(at[1]), oldLines: [], newLines: [] };
+      current.hunks.push(hunk);
       if (missing.old === 0 && missing.new === 0) hunk = null;
     }
     // Anything else between hunks (a heading, `index …`) is not the patch's.
@@ -114,9 +132,11 @@ export interface LineEdit {
 
 /** Where `hunk`'s old side matches in `lines`, nearest to where it says it is; -1 when nowhere. */
 function locate(lines: readonly string[], hunk: Hunk, from: number): number {
+  const marked = hunk.oldNoNewline || hunk.newNoNewline;
   // A zero-count old side names the line *before* the insertion. Without
   // context there is no other position to try.
   if (hunk.oldLines.length === 0) {
+    if (marked && hunk.oldStart !== lines.length) return -1;
     return hunk.oldStart >= from && hunk.oldStart <= lines.length ? hunk.oldStart : -1;
   }
   const matches = (at: number): boolean => {
@@ -126,6 +146,10 @@ function locate(lines: readonly string[], hunk: Hunk, from: number): number {
     }
     return true;
   };
+  if (marked) {
+    const at = lines.length - hunk.oldLines.length;
+    return at >= from && matches(at) ? at : -1;
+  }
   const want = hunk.oldStart - 1;
   for (let distance = 0; distance <= lines.length; distance += 1) {
     const below = want + distance;
@@ -156,16 +180,22 @@ export function locateHunks(
   for (const hunk of patch.hunks) {
     if (hunk.oldLines.length === 0 && hunk.newLines.length === 0) continue;
     const at = locate(lines, hunk, from);
-    if (at < 0) {
+    if (at < 0 || (hunk.oldNoNewline && lines.length !== documentLines.length)) {
       failed += 1;
       continue;
     }
-    const end = at + hunk.oldLines.length;
-    // The preceding EOL survives as an empty editor line after a zero-context deletion.
-    const keepEol = hunk.deletesUnterminatedLine && at > 0 && end === documentLines.length;
-    edits.push({ start: at, end, lines: keepEol ? [""] : [...hunk.newLines] });
+    // At a marked EOF replace through the last editor line. An old-only
+    // marker leaves a terminated new side, even if only context survives.
+    const end = hunk.newNoNewline ? documentLines.length : at + hunk.oldLines.length;
+    const replacement = [...hunk.newLines];
+    if (hunk.oldNoNewline && !hunk.newNoNewline) replacement.push("");
+    edits.push({ start: at, end, lines: replacement });
     from = end;
   }
+  // An empty document has no ending to preserve. Git terminates additions
+  // unless marked, while bare clipboard patches historically omit the EOL.
+  const last = edits[edits.length - 1];
+  if (patch.gitIndex && lines.length === 0 && last?.end === 0) last.lines.push("");
   return { edits, failed };
 }
 

@@ -1,3 +1,4 @@
+import { patchCases, stalePatch } from "./patchCases";
 import { describe, expect, test } from "vite-plus/test";
 import { applyEdits, documentEdits, locateHunks, parsePatch, type FilePatch } from "../src/patch";
 
@@ -33,7 +34,7 @@ function files(text: string): FilePatch[] {
 }
 
 describe("parsePatch", () => {
-  test("reads files and hunks, skipping the heading and the no-newline note", () => {
+  test("reads files and hunks, recording the no-newline note", () => {
     const parsed = files(patch);
     expect(parsed.map((f) => f.path)).toEqual([
       "power_project/src/power_project/power_max.gcl",
@@ -178,4 +179,30 @@ test("does not reuse lines or move an insertion inside a previous hunk", () => {
     edits: [{ start: 0, end: 2, lines: ["a"] }],
     failed: 2,
   });
+});
+
+test.each(patchCases)("$name", ({ source, diff, expected, eol }) => {
+  const [file] = files(diff);
+  if (!file) throw new Error("no patch");
+  const { edits, failed } = locateHunks(source.split(eol), file);
+  expect(failed).toBe(0);
+  expect(applyEdits(source, edits, eol)).toBe(expected);
+});
+
+test("a marked context line ends both sides", () => {
+  expect(files(patch)[1]?.hunks[0]).toMatchObject({ oldNoNewline: true, newNoNewline: true });
+});
+
+test.each([
+  "@@ -1 +1 @@\n\\ No newline at end of file\n-a\n+b",
+  "@@ -1,2 +1 @@\n-a\n\\ No newline at end of file\n b",
+  "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n@@ -2 +2 @@\n-c\n+d",
+])("rejects a misplaced marker in %j", (body) => {
+  expect(parsePatch("--- a/f\n+++ b/f\n" + body).ok).toBe(false);
+});
+
+test.each(["a\n", "a\nc"])("requires the marked old line at unterminated EOF in %j", (source) => {
+  const [file] = files(stalePatch);
+  if (!file) throw new Error("no patch");
+  expect(locateHunks(source.split("\n"), file)).toEqual({ edits: [], failed: 1 });
 });
