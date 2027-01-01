@@ -78,6 +78,23 @@ describe("parsePatch", () => {
     expect(parsePatch(overrun).ok).toBe(false);
   });
 
+  test.each(["", "diff --git a/f b/f\nindex 7898192..6178079 100644\n"])(
+    "rejects mail-like overruns without mail headers after %j",
+    (prefix) => {
+      const body = prefix + "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
+      expect(parsePatch(body + "-- \n").ok).toBe(false);
+      expect(parsePatch(body + "-- \nExample\n+extra\n").ok).toBe(false);
+      expect(parsePatch(body + "\n--part-42--\n").ok).toBe(false);
+    },
+  );
+
+  test("rejects a closing boundary that does not match the mail header", () => {
+    const mail =
+      "From: A <a@example.org>\nSubject: Change\nContent-Type: multipart/mixed; boundary=x\n\n";
+    const body = "--x\nContent-Type: text/x-patch\n\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
+    expect(parsePatch(mail + body + "\n--y--\n").ok).toBe(false);
+  });
+
   test("allows headings, another file and a Git mail signature", () => {
     const first = "--- a/f\n+++ b/f\n@@ -1 +1 @@ title\n-a\n+b\n";
     const next = "--- a/g\n+++ b/g\n@@ -1 +1 @@\n-c\n+d\n";

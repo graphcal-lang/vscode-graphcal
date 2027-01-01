@@ -43,3 +43,29 @@ patchCases.push({
 });
 
 export const overrun = "--- a/f\n+++ b/f\n@@ -1,2 +1 @@\n a\n-b\n" + note + "\n+c\n";
+
+const mail = "From: Example <example@example.org>\nSubject: [PATCH] Change\n";
+const diff =
+  "diff --git a/f b/f\nindex 7898192..6178079 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
+
+patchCases.push(
+  {
+    name: "ignore a phone number in a mail signature",
+    source: "a\n",
+    diff: mail + "\n" + diff + "-- \nExample\n+1 202 555 0100\n",
+    eol: "\n",
+    expected: "b\n",
+  },
+  {
+    name: "accept the closing boundary of an inline patch",
+    source: "a\n",
+    diff:
+      mail +
+      'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="part-42"\n\n' +
+      "--part-42\nContent-Type: text/x-patch\n\n" +
+      diff +
+      "\n--part-42--\n\n",
+    eol: "\n",
+    expected: "b\n",
+  },
+);

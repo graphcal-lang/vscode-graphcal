@@ -25,6 +25,21 @@ export interface FilePatch {
 const NO_NEWLINE = "\\ No newline at end of file";
 const HUNK_HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+// Only a leading mail header can give a trailer meaning outside a hunk.
+function mailTrailer(lines: string[]): string | undefined {
+  const end = lines.findIndex(
+    (line, i) => !(i === 0 && line.startsWith("From ")) && !/^(?:[\w-]+:|[ \t])/.test(line),
+  );
+  if (lines[end] !== "") return;
+  const headers = lines.slice(0, end);
+  if (!headers.some((line) => /^From: +\S/i.test(line))) return;
+  if (!headers.some((line) => /^Subject: +\S/i.test(line))) return;
+  const type = headers.find((line) => /^Content-Type: *multipart\//i.test(line));
+  if (!type) return "-- ";
+  const boundary = /; *boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(type);
+  if (boundary) return `--${boundary[1] ?? boundary[2]}--`;
+}
+
 /** The files of a patch, or why the text is not a patch that can be applied as it is. */
 export type ParsedPatch = { ok: true; files: FilePatch[] } | { ok: false; error: string };
 
@@ -38,6 +53,7 @@ export function parsePatch(text: string): ParsedPatch {
   const lines = text.split(/\r?\n/);
   // The newline ending the last line does not start another one.
   if (lines[lines.length - 1] === "") lines.pop();
+  const trailer = mailTrailer(lines);
   const files: FilePatch[] = [];
   let current: FilePatch | null = null;
   let hunk: Hunk | null = null;
@@ -86,9 +102,11 @@ export function parsePatch(text: string): ParsedPatch {
       current = null;
       continue;
     }
+    if (current?.hunks.length && line === trailer) break;
     // Once both counts are met, another body line is an overrun. A paired
-    // file header and the Git mail signature separator also start with "-".
-    if (current?.hunks.length && /^[-+ ]/.test(line) && line !== "-- ") {
+    // file header and Git's version footer can also occur without mail headers.
+    if (current?.hunks.length && /^[-+ ]/.test(line)) {
+      if (line === "-- " && /^\d+\.\d+\.\S+$/.test(lines[index + 1])) continue;
       const nextFile =
         line.startsWith("--- ") &&
         /^\+\+\+ .+/.test(lines[index + 1]) &&
