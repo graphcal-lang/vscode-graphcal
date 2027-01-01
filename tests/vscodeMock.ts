@@ -7,6 +7,7 @@ export const state = {
   files: new Map<string, string>(),
   folders: [] as string[],
   clipboard: "",
+  defaultEol: "\n",
   active: undefined as unknown,
   visible: [] as unknown[],
   /** The columns passed to the panel's `reveal`, in order. */
@@ -23,6 +24,7 @@ export function reset(): void {
   state.files.clear();
   state.folders = [];
   state.clipboard = "";
+  state.defaultEol = "\n";
   state.active = undefined;
   state.visible = [];
   state.reveals = [];
@@ -96,10 +98,11 @@ function document(uri: Uri) {
   const text = state.files.get(uri.path);
   if (text === undefined) throw new Error(`no file ${uri.path}`);
   const lines = text.split(/\r?\n/);
+  const crlf = lines.length === 1 ? state.defaultEol === "\r\n" : text.includes("\r\n");
   return {
     uri,
     languageId: "graphcal",
-    eol: text.includes("\r\n") ? EndOfLine.CRLF : EndOfLine.LF,
+    eol: crlf ? EndOfLine.CRLF : EndOfLine.LF,
     lineCount: lines.length,
     getText: () => text,
     lineAt: (line: number) => ({

@@ -70,3 +70,26 @@ test.each(["\n", "\r\n"])(
     expect(state.files.get(path)).toBe(["a", "x", "b", "y", "z"].join(eol));
   },
 );
+
+test.each(["\n", "\r\n"])(
+  "keeps the preceding EOL %j when deleting an unterminated last line",
+  async (eol) => {
+    state.folders = ["/work/project"];
+    const path = "/work/project/main.gcl";
+    state.files.set(path, `a${eol}b`);
+    state.clipboard =
+      "--- a/main.gcl\n+++ b/main.gcl\n@@ -2 +1,0 @@\n-b\n\\ No newline at end of file\n";
+    await applyChangesFromClipboard();
+    expect(state.files.get(path)).toBe(`a${eol}`);
+  },
+);
+
+test.each(["\n", "\r\n"])("ignores an empty hunk at EOF with document EOL %j", async (eol) => {
+  state.folders = ["/work/project"];
+  const path = "/work/project/main.gcl";
+  state.defaultEol = eol;
+  state.files.set(path, "a");
+  state.clipboard = "--- a/main.gcl\n+++ b/main.gcl\n@@ -1,0 +1,0 @@\n";
+  await applyChangesFromClipboard();
+  expect(state.files.get(path)).toBe("a");
+});

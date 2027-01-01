@@ -9,6 +9,8 @@ export interface Hunk {
   oldLines: string[];
   /** The new side: context and added lines. */
   newLines: string[];
+  /** Git marks the last removed line as having no newline of its own. */
+  deletesUnterminatedLine?: boolean;
 }
 
 export interface FilePatch {
@@ -62,7 +64,12 @@ export function parsePatch(text: string): ParsedPatch {
           error: `line ${index + 1} does not fit the hunk that line ${headLine} announces`,
         };
       }
-      if (missing.old === 0 && missing.new === 0) hunk = null;
+      if (missing.old === 0 && missing.new === 0) {
+        if (hunk.newLines.length === 0 && lines[index + 1] === "\\ No newline at end of file") {
+          hunk.deletesUnterminatedLine = true;
+        }
+        hunk = null;
+      }
       continue;
     }
     if (line.startsWith("diff --git ")) {
@@ -147,13 +154,17 @@ export function locateHunks(
   let failed = 0;
   let from = 0;
   for (const hunk of patch.hunks) {
+    if (hunk.oldLines.length === 0 && hunk.newLines.length === 0) continue;
     const at = locate(lines, hunk, from);
     if (at < 0) {
       failed += 1;
       continue;
     }
-    edits.push({ start: at, end: at + hunk.oldLines.length, lines: [...hunk.newLines] });
-    from = at + hunk.oldLines.length;
+    const end = at + hunk.oldLines.length;
+    // The preceding EOL survives as an empty editor line after a zero-context deletion.
+    const keepEol = hunk.deletesUnterminatedLine && at > 0 && end === documentLines.length;
+    edits.push({ start: at, end, lines: keepEol ? [""] : [...hunk.newLines] });
+    from = end;
   }
   return { edits, failed };
 }
