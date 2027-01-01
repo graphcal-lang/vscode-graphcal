@@ -1,4 +1,4 @@
-import { patchCases, stalePatch } from "./patchCases";
+import { overrun, patchCases, stalePatch } from "./patchCases";
 import { describe, expect, test } from "vite-plus/test";
 import { applyEdits, documentEdits, locateHunks, parsePatch, type FilePatch } from "../src/patch";
 
@@ -65,6 +65,23 @@ describe("parsePatch", () => {
     ["a hunk without a file", "@@ -1 +1 @@\n-a\n+b\n"],
   ])("refuses %s", (_, text) => {
     expect(parsePatch(text)).toMatchObject({ ok: false });
+  });
+
+  test.each(["+c", "-c", " c", "--- stray", "+++ stray", "--- a/g\n+++ b/g"])(
+    "refuses extra body line %j after both counts are met",
+    (line) => {
+      expect(parsePatch("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n" + line).ok).toBe(false);
+    },
+  );
+
+  test("refuses extra body after a final newline marker", () => {
+    expect(parsePatch(overrun).ok).toBe(false);
+  });
+
+  test("allows headings, another file and a Git mail signature", () => {
+    const first = "--- a/f\n+++ b/f\n@@ -1 +1 @@ title\n-a\n+b\n";
+    const next = "--- a/g\n+++ b/g\n@@ -1 +1 @@\n-c\n+d\n";
+    expect(files(first + "# next file\n" + next + "-- \n2.47.0\n")).toHaveLength(2);
   });
 
   test("reads a removed `-- x` line as the hunk's, not as the next file's header", () => {
@@ -184,7 +201,7 @@ test("does not reuse lines or move an insertion inside a previous hunk", () => {
 test.each(patchCases)("$name", ({ source, diff, expected, eol }) => {
   const [file] = files(diff);
   if (!file) throw new Error("no patch");
-  const { edits, failed } = locateHunks(source.split(eol), file);
+  const { edits, failed } = locateHunks(source.split(/\r?\n/), file);
   expect(failed).toBe(0);
   expect(applyEdits(source, edits, eol)).toBe(expected);
 });

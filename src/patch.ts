@@ -86,6 +86,17 @@ export function parsePatch(text: string): ParsedPatch {
       current = null;
       continue;
     }
+    // Once both counts are met, another body line is an overrun. A paired
+    // file header and the Git mail signature separator also start with "-".
+    if (current?.hunks.length && /^[-+ ]/.test(line) && line !== "-- ") {
+      const nextFile =
+        line.startsWith("--- ") &&
+        /^\+\+\+ .+/.test(lines[index + 1]) &&
+        HUNK_HEAD.test(lines[index + 2]);
+      if (!nextFile) {
+        return { ok: false, error: "unexpected hunk body at line " + (index + 1) };
+      }
+    }
     if (line.startsWith("--- ")) {
       current = { path: "", hunks: [] };
       if (/^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?$/.test(lines[index - 1])) {
@@ -242,9 +253,16 @@ export function applyEdits(
   edits: readonly LineEdit[],
   eol = text.includes("\r\n") ? "\r\n" : "\n",
 ): string {
-  const lines = text === "" ? [] : text.split(eol);
-  for (const edit of [...edits].reverse().sort((a, b) => b.start - a.start)) {
-    lines.splice(edit.start, edit.end - edit.start, ...edit.lines);
+  // Use the command's ranges, measuring offsets in the original text so
+  // untouched lines keep their own endings even in a mixed document.
+  const lines = text.split(/\r?\n/);
+  const offsets = [0];
+  for (const match of text.matchAll(/\n/g)) offsets.push(match.index + 1);
+  const ordered = [...edits].sort((a, b) => a.start - b.start);
+  for (const edit of documentEdits(lines, ordered, eol).reverse()) {
+    const [start, column, end, lastColumn] = edit.range;
+    text =
+      text.slice(0, offsets[start] + column) + edit.text + text.slice(offsets[end] + lastColumn);
   }
-  return lines.join(eol);
+  return text;
 }

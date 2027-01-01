@@ -33,3 +33,13 @@ export const patchCases = [
 );
 
 export const stalePatch = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n";
+
+patchCases.push({
+  name: "preserve untouched line endings in a mixed document",
+  source: "a\r\nb\nc\n",
+  diff: "--- a/f\n+++ b/f\n@@ -2 +2 @@\n-b\n+B\n",
+  eol: "\r\n",
+  expected: "a\r\nB\r\nc\n",
+});
+
+export const overrun = "--- a/f\n+++ b/f\n@@ -1,2 +1 @@\n a\n-b\n" + note + "\n+c\n";

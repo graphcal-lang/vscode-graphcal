@@ -1,6 +1,6 @@
-import { patchCases, stalePatch } from "./patchCases";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { reset, state } from "./vscodeMock";
+import { overrun, patchCases, stalePatch } from "./patchCases";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { reset, state, vscode } from "./vscodeMock";
 
 vi.mock("vscode", async () => (await import("./vscodeMock")).vscode);
 
@@ -112,3 +112,20 @@ test.each(["a\n", "a\nc"])("leaves a stale EOF match in %j untouched", async (so
   expect(state.files.get("/work/f")).toBe(source);
   expect(state.posted).toMatchObject([{ message: expect.stringContaining("1 not found") }]);
 });
+
+test.each(["", patch("first")])(
+  "rejects an overrun after %j without writing any file",
+  async (prefix) => {
+    state.folders = ["/work"];
+    state.files.set("/work/first", "param n = 1;\n");
+    state.files.set("/work/f", "a\r\nb");
+    const before = new Map(state.files);
+    const apply = vi.spyOn(vscode.workspace, "applyEdit");
+    onTestFinished(() => apply.mockRestore());
+    state.clipboard = prefix + overrun;
+    await applyChangesFromClipboard();
+    expect(state.files).toEqual(before);
+    expect(apply).not.toHaveBeenCalled();
+    expect(state.posted).toMatchObject([{ type: "error" }]);
+  },
+);
