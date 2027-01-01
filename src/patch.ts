@@ -107,6 +107,11 @@ export interface LineEdit {
 
 /** Where `hunk`'s old side matches in `lines`, nearest to where it says it is; -1 when nowhere. */
 function locate(lines: readonly string[], hunk: Hunk, from: number): number {
+  // A zero-count old side names the line *before* the insertion. Without
+  // context there is no other position to try.
+  if (hunk.oldLines.length === 0) {
+    return hunk.oldStart >= from && hunk.oldStart <= lines.length ? hunk.oldStart : -1;
+  }
   const matches = (at: number): boolean => {
     if (at < 0 || at + hunk.oldLines.length > lines.length) return false;
     for (let k = 0; k < hunk.oldLines.length; k += 1) {
@@ -126,13 +131,18 @@ function locate(lines: readonly string[], hunk: Hunk, from: number): number {
 }
 
 /**
- * The edits that apply `patch` to `text`, each on the original line numbers,
+ * The edits that apply `patch` to document lines, each on the original line numbers,
  * and how many hunks found no place. Hunks are matched in order, each after
  * the previous one, exactly on their old side (context included), nearest to
  * the line the hunk names.
  */
-export function locateHunks(text: string, patch: FilePatch): { edits: LineEdit[]; failed: number } {
-  const lines = text.split("\n");
+export function locateHunks(
+  documentLines: readonly string[],
+  patch: FilePatch,
+): { edits: LineEdit[]; failed: number } {
+  // A trailing EOL starts an empty editor line that is not a diff line.
+  const lines =
+    documentLines[documentLines.length - 1] === "" ? documentLines.slice(0, -1) : documentLines;
   const edits: LineEdit[] = [];
   let failed = 0;
   let from = 0;
@@ -148,11 +158,52 @@ export function locateHunks(text: string, patch: FilePatch): { edits: LineEdit[]
   return { edits, failed };
 }
 
+/** Convert ordered line edits to VS Code range coordinates and replacement text. */
+export function documentEdits(
+  lines: readonly string[],
+  edits: readonly LineEdit[],
+  eol: string,
+): { range: [number, number, number, number]; text: string }[] {
+  // A deletion at EOF can consume the preceding newline. Combine touching
+  // edits first so that newline never belongs to two ranges.
+  const groups: LineEdit[] = [];
+  for (const edit of edits) {
+    const previous = groups[groups.length - 1];
+    if (previous && previous.end === edit.start) {
+      previous.end = edit.end;
+      for (const line of edit.lines) previous.lines.push(line);
+    } else {
+      groups.push({ ...edit, lines: [...edit.lines] });
+    }
+  }
+  return groups.map(({ start, end, lines: replacement }) => {
+    const text = replacement.join(eol);
+    if (end < lines.length) {
+      const emptyFile = lines.length === 1 && lines[0] === "";
+      const suffix = replacement.length > 0 && !emptyFile;
+      return { range: [start, 0, end, 0], text: suffix ? text + eol : text };
+    }
+    const last = lines.length - 1;
+    const column = lines[last].length;
+    if (start === end) {
+      return { range: [last, column, last, column], text: eol + text };
+    }
+    if (start > 0 && replacement.length === 0) {
+      return { range: [start - 1, lines[start - 1].length, last, column], text };
+    }
+    return { range: [start, 0, last, column], text };
+  });
+}
+
 /** `text` with the edits applied (for tests and non-editor uses). */
-export function applyEdits(text: string, edits: readonly LineEdit[]): string {
-  const lines = text.split("\n");
-  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+export function applyEdits(
+  text: string,
+  edits: readonly LineEdit[],
+  eol = text.includes("\r\n") ? "\r\n" : "\n",
+): string {
+  const lines = text === "" ? [] : text.split(eol);
+  for (const edit of [...edits].reverse().sort((a, b) => b.start - a.start)) {
     lines.splice(edit.start, edit.end - edit.start, ...edit.lines);
   }
-  return lines.join("\n");
+  return lines.join(eol);
 }

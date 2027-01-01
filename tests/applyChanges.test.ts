@@ -57,3 +57,16 @@ test("refuses a patch cut off before its new lines instead of deleting the old o
   expect(state.files.get("/work/project/src/main.gcl")).toBe("param n = 1;\n");
   expect(state.posted).toMatchObject([{ type: "error" }]);
 });
+
+test.each(["\n", "\r\n"])(
+  "uses document EOL %j across hunks without a final newline",
+  async (eol) => {
+    state.folders = ["/work/project"];
+    const path = "/work/project/main.gcl";
+    state.files.set(path, ["a", "b", "c"].join(eol));
+    state.clipboard =
+      "--- a/main.gcl\n+++ b/main.gcl\n@@ -1 +1,2 @@\n a\n+x\n@@ -3 +4,2 @@\n-c\n+y\n+z\n";
+    await applyChangesFromClipboard();
+    expect(state.files.get(path)).toBe(["a", "x", "b", "y", "z"].join(eol));
+  },
+);

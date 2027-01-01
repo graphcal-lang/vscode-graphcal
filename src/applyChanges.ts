@@ -5,7 +5,7 @@
 // patch that is malformed or names a path outside the workspace changes
 // nothing.
 import * as vscode from "vscode";
-import { locateHunks, parsePatch, type FilePatch } from "./patch";
+import { documentEdits, locateHunks, parsePatch, type FilePatch } from "./patch";
 import { pathSegments, uniqueMatch, type Match } from "./patchPath";
 
 async function exists(uri: vscode.Uri): Promise<boolean> {
@@ -51,18 +51,13 @@ async function planFile(
   }
   const uri = match.value;
   const document = await vscode.workspace.openTextDocument(uri);
-  const { edits, failed } = locateHunks(document.getText(), patch);
-  for (const lineEdit of edits) {
-    const start = new vscode.Position(lineEdit.start, 0);
-    // The end of the replaced lines: the start of the next line, or the end of the document.
-    const end =
-      lineEdit.end < document.lineCount
-        ? new vscode.Position(lineEdit.end, 0)
-        : document.lineAt(document.lineCount - 1).range.end;
-    const text =
-      lineEdit.end < document.lineCount
-        ? lineEdit.lines.map((l) => `${l}\n`).join("")
-        : lineEdit.lines.join("\n");
+  const lines = Array.from({ length: document.lineCount }, (_, i) => document.lineAt(i).text);
+  const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+  const { edits, failed } = locateHunks(lines, patch);
+  for (const { range, text } of documentEdits(lines, edits, eol)) {
+    const [startLine, startColumn, endLine, endColumn] = range;
+    const start = new vscode.Position(startLine, startColumn);
+    const end = new vscode.Position(endLine, endColumn);
     edit.replace(uri, new vscode.Range(start, end), text);
   }
   const name = vscode.workspace.asRelativePath(uri);
